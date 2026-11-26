@@ -1,6 +1,6 @@
 core {
     int a, b, c, result;
-    int flag;
+    int unused_var;
 
     a = 10;
     b = 5;

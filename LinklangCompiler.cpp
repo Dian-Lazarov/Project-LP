@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <fstream>
 #include <sstream>
+#include <cstdint>
 
 using namespace std;
 
@@ -14,6 +15,7 @@ enum class SymbolClass {
 	SHARED,
 	SEM,
 	CONST_CLASS,
+	STRING_CONST,
 	TEMP,
 	UNDEFINED      // default
 };
@@ -31,9 +33,17 @@ struct SymbolRecord {
 	int declCol = 0;
 };
 
-// ==========================================
+// Структура за тетрада (quadruple)
+struct Quadruple {
+	string op;    // Операция (+, -, *, /, =, xout, JMP и т.н.)
+	int arg1;     // Индекс в символната таблица на операнд 1 (-1, ако липсва)
+	int arg2;     // Индекс в символната таблица на операнд 2 (-1, ако липсва)
+	int result;   // Индекс в символната таблица за резултат (-1, ако липсва)
+};
+
+// ========================
 // Символна таблица
-// ==========================================
+// ========================
 class SymbolTable {
 private:
 
@@ -65,7 +75,7 @@ public:
 		return position;
 	}
 
-	// Помощна функция за извличане на запис по неговата позиция (за нуждите на семантичния анализатор и генератора на обектен код)
+	// Помощна функция за извличане на запис по неговата позиция (за нуждите на семантичния анализатор и генератора на байткод)
 	SymbolRecord& getRecord(int position) {
 		if (position < 0 || position >= records.size()) {
 			throw out_of_range("Невалидна позиция в символната таблица.");
@@ -113,11 +123,16 @@ public:
 			}
 		}
 	}
+
+	// Метод за достъп до вектора със записи
+	vector<SymbolRecord>& getRecords() {
+		return records;
+	}
 };
 
-// ==========================================
+// =====================================
 // Лексикален анализатор (Lexer)
-// ==========================================
+// =====================================
 enum class TokenType {
 	KEYWORD,
 	IDENTIFIER,
@@ -327,9 +342,9 @@ public:
 	}
 };
 
-// ==========================================
+// =======================================
 // Синтактичен анализатор (Parser)
-// ==========================================
+// =======================================
 class Parser {
 private:
 	Lexer& lexer;
@@ -339,14 +354,6 @@ private:
 
 	// Брояч за временните променливи (TEMP)
 	int tempCount = 1;
-
-	// Структура за тетрада (quadruple)
-	struct Quadruple {
-		string op;    // Операция (+, -, *, /, =, xout, JMP и т.н.)
-		int arg1;     // Индекс в символната таблица на операнд 1 (-1, ако липсва)
-		int arg2;     // Индекс в символната таблица на операнд 2 (-1, ако липсва)
-		int result;   // Индекс в символната таблица за резултат (-1, ако липсва)
-	};
 
 	// Списък с генерирания междинен код
 	vector<Quadruple> quads;
@@ -413,9 +420,9 @@ private:
 		}
 	}
 
-	// ==========================================
-	// СЕМАНТИЧНИ МЕТОДИ
-	// ==========================================
+	// ==================================
+	// Семантичен анализ (методи)
+	// ==================================
 
 	void semanticError(const Token& t, const string& msg) {
 		throw runtime_error("Семантична грешка (Ред " + to_string(t.line) + ", Колона " + to_string(t.col) + "): " + msg);
@@ -470,6 +477,11 @@ private:
 	}
 
 public:
+	// Метод за достъп до тетрадите
+	const vector<Quadruple>& getQuads() const {
+		return quads;
+	}
+
 	Parser(Lexer& lex, SymbolTable& st) : lexer(lex), symTable(st) {
 		nextToken();
 	}
@@ -495,16 +507,11 @@ public:
 					"): Излишни символи след края на програмата.");
 			}
 
-			// =================================
-			// Изчисляване на entry и image_size
-			// =================================
 			if (!hasError) {
-				int entry = 0; // Кодът започва от инструкция 0
 				int data_size = symTable.allocateAddresses(); // Разпределя адресите
-				int image_size = quads.size() + data_size; // Общият размер на програмата в паметта
 
 				// Отпечатване на междинния код (тетради)
-				cout << "\n=== Междинен код (тетради) ===" << endl;
+				/*cout << "\n=== Междинен код (тетради) ===" << endl;
 				for (size_t i = 0; i < quads.size(); ++i) {
 					string a1;
 					if (quads[i].op == "BRZ" || quads[i].op == "JMP") {
@@ -518,10 +525,9 @@ public:
 					string res = (quads[i].result != -1) ? symTable.getRecord(quads[i].result).symbol : "-";
 
 					cout << i << ": (" << quads[i].op << ", " << a1 << ", " << a2 << ", " << res << ")" << endl;
-				}
-				cout << "\nENTRY = " << entry << endl;
-				cout << "IMAGE_SIZE = " << image_size << " (" << quads.size() << " инстр. + " << data_size << " данни)\n" << endl;
+				}*/
 			}
+			// Отпечатване на предупрежденията за неизползвани променливи
 			symTable.printUnusedWarnings();
 
 		}
@@ -753,8 +759,8 @@ private:
 				Token strToken = currentToken;
 				match(TokenType::STRING_LITERAL);
 
-				// Добавяме текста като CONST_CLASS, за да имаме адрес в таблицата
-				int strId = symTable.getOrInsert(strToken.lexeme, 0, SymbolClass::CONST_CLASS, 0, 0);
+				// Добавяме текста като STRING_CONST, за да имаме адрес в таблицата
+				int strId = symTable.getOrInsert(strToken.lexeme, 0, SymbolClass::STRING_CONST, 0, 0);
 				emit("xout", strId, -1, -1);
 			}
 			else {
@@ -877,27 +883,347 @@ private:
 			match(TokenType::DELIMITER, "(");
 			Token idToken = currentToken;
 			match(TokenType::IDENTIFIER);
-			checkSemUsage(idToken); // Семантика: Проверка дали е семафор
+			checkSemUsage(idToken);
 			match(TokenType::DELIMITER, ",");
-			parseExpr();
+			int initVal = parseExpr();
 			match(TokenType::DELIMITER, ")");
+			emit("init", initVal, -1, idToken.symTablePos);
 		}
 		else if (currentToken.lexeme == "wait") {
 			match(TokenType::KEYWORD, "wait");
 			match(TokenType::DELIMITER, "(");
 			Token idToken = currentToken;
 			match(TokenType::IDENTIFIER);
-			checkSemUsage(idToken); // Семантика: Проверка дали е семафор
+			checkSemUsage(idToken);
 			match(TokenType::DELIMITER, ")");
+			emit("wait", idToken.symTablePos, -1, -1);
 		}
 		else if (currentToken.lexeme == "signal") {
 			match(TokenType::KEYWORD, "signal");
 			match(TokenType::DELIMITER, "(");
 			Token idToken = currentToken;
 			match(TokenType::IDENTIFIER);
-			checkSemUsage(idToken); // Семантика: Проверка дали е семафор
+			checkSemUsage(idToken);
 			match(TokenType::DELIMITER, ")");
+			emit("signal", idToken.symTablePos, -1, -1);
 		}
+	}
+};
+
+// =============================
+// Система от инструкции
+// =============================
+enum Opcode : int32_t {
+	OP_HALT = 0x00,
+	OP_LDA = 0x11,
+	OP_STA = 0x12,
+	OP_LDS = 0x13,
+	OP_STS = 0x14,
+	OP_ADD = 0x20,
+	OP_SUB = 0x21,
+	OP_MUL = 0x22,
+	OP_DIV = 0x23,
+	OP_MOD = 0x24,
+	OP_NEG = 0x25,
+	OP_EQ = 0x30,
+	OP_NE = 0x31,
+	OP_LT = 0x32,
+	OP_LE = 0x33,
+	OP_GT = 0x34,
+	OP_GE = 0x35,
+	OP_AND = 0x36,
+	OP_OR = 0x37,
+	OP_NOT = 0x38,
+	OP_JMP = 0x40,
+	OP_JZ = 0x41,
+	OP_JNZ = 0x42,
+	OP_IN = 0x50,
+	OP_OUT = 0x51,
+	OP_OUTC = 0x52,
+	OP_SEMINIT = 0x60,
+	OP_WAIT = 0x62,
+	OP_SIGNAL = 0x63
+};
+
+// Входна точка за външните имена
+struct ExternEntry {
+	int32_t cls;   // 1 = shared (общи променливи), 2 = sem (семафори)
+	string name;
+};
+
+
+// =======================================================================
+// Генератор на байткод във формата на изпълнимия модул (.vmx)
+// =======================================================================
+class CodeGenerator {
+private:
+	SymbolTable& symTable;
+	const vector<Quadruple>& quads;
+
+	vector<int32_t> dataWords;
+	vector<int32_t> codeWords;
+	vector<ExternEntry> externs;
+
+	int32_t entry = 0;
+	int32_t imageSize = 0;
+	int32_t scratchAddr = -1;
+	int32_t newlineAddr = -1;
+
+	void emit0(int32_t op) {
+		codeWords.push_back(op);
+	}
+
+	int emit1(int32_t op, int32_t operand) {
+		codeWords.push_back(op);
+		int operandPos = (int)codeWords.size();
+		codeWords.push_back(operand);
+		return operandPos; // Позиция в codeWords за backpatching
+	}
+
+	void loadToAcc(int symIdx) {
+		SymbolRecord& rec = symTable.getRecord(symIdx);
+		if (rec.cls == SymbolClass::SHARED) {
+			emit1(OP_LDS, rec.addr);
+		}
+		else {
+			emit1(OP_LDA, rec.addr);
+		}
+	}
+
+	void storeFromAcc(int symIdx) {
+		SymbolRecord& rec = symTable.getRecord(symIdx);
+		if (rec.cls == SymbolClass::SHARED) {
+			emit1(OP_STS, rec.addr);
+		}
+		else {
+			emit1(OP_STA, rec.addr);
+		}
+	}
+
+	void emitBinaryOp(int32_t vmOp, int arg1, int arg2, int result) {
+		SymbolRecord& r2 = symTable.getRecord(arg2);
+		int32_t rightAddr = r2.addr;
+
+		// Ако десният операнд е SHARED, първо го копираме в частната служебна клетка
+		if (r2.cls == SymbolClass::SHARED) {
+			emit1(OP_LDS, r2.addr);
+			emit1(OP_STA, scratchAddr);
+			rightAddr = scratchAddr;
+		}
+
+		loadToAcc(arg1);
+		emit1(vmOp, rightAddr);
+		storeFromAcc(result);
+	}
+
+	void buildDataSegment() {
+		auto& recs = symTable.getRecords();
+		bool hasShared = false;
+		bool hasXout = false;
+
+		for (const auto& q : quads) {
+			if (q.op == "xout") hasXout = true;
+		}
+
+		for (auto& rec : recs) {
+			if (rec.cls == SymbolClass::PRIVATE_CLASS || rec.cls == SymbolClass::TEMP) {
+				rec.addr = (int)dataWords.size();
+				dataWords.push_back(0); // Нули за променливите и временните
+			}
+			else if (rec.cls == SymbolClass::CONST_CLASS) {
+				rec.addr = (int)dataWords.size();
+				dataWords.push_back((int32_t)rec.val); // Стойност на числовата константа
+			}
+			else if (rec.cls == SymbolClass::STRING_CONST) {
+				rec.addr = (int)dataWords.size();
+				// Премахваме външните ограничители '#'
+				string content = rec.symbol;
+				if (content.size() >= 2 && content.front() == '#' && content.back() == '#') {
+					content = content.substr(1, content.size() - 2);
+				}
+				int charCount = 0;
+				for (size_t i = 0; i < content.size(); ++i) {
+					if (content[i] == '\\' && i + 1 < content.size() && content[i + 1] == 'n') {
+						dataWords.push_back(10); // Поддръжка на \n в текст
+						++i;
+					}
+					else {
+						dataWords.push_back((int32_t)(unsigned char)content[i]);
+					}
+					++charCount;
+				}
+				rec.val = charCount; // Запазваме броя символи в rec.val
+			}
+			else if (rec.cls == SymbolClass::SHARED) {
+				rec.addr = (int)externs.size();
+				externs.push_back({ 1, rec.symbol });
+				hasShared = true;
+			}
+			else if (rec.cls == SymbolClass::SEM) {
+				rec.addr = (int)externs.size();
+				externs.push_back({ 2, rec.symbol });
+			}
+		}
+
+		if (hasShared) {
+			scratchAddr = (int32_t)dataWords.size();
+			dataWords.push_back(0);
+		}
+		if (hasXout) {
+			newlineAddr = (int32_t)dataWords.size();
+			dataWords.push_back(10); // ASCII '\n' за изпразване на изходния буфер
+		}
+
+		// Входната точка (entry point) е първата дума веднага след данните
+		entry = (int32_t)dataWords.size();
+	}
+
+	void writeWord(ofstream& out, int32_t w) const {
+		out.write(reinterpret_cast<const char*>(&w), sizeof(int32_t));
+	}
+
+public:
+	CodeGenerator(SymbolTable& st, const vector<Quadruple>& q)
+		: symTable(st), quads(q) {
+	}
+
+	void generate() {
+		buildDataSegment();
+
+		// quadToAddr[q] пази реалния относителен адрес (entry + offset) на началото на тетрада q
+		vector<int32_t> quadToAddr(quads.size() + 1, 0);
+		vector<pair<int, int>> pendingJumps; // (позиция в codeWords, номер на целева тетрада)
+
+		for (size_t i = 0; i < quads.size(); ++i) {
+			quadToAddr[i] = entry + (int32_t)codeWords.size();
+			const Quadruple& q = quads[i];
+
+			if (q.op == "+")       emitBinaryOp(OP_ADD, q.arg1, q.arg2, q.result);
+			else if (q.op == "-")  emitBinaryOp(OP_SUB, q.arg1, q.arg2, q.result);
+			else if (q.op == "*")  emitBinaryOp(OP_MUL, q.arg1, q.arg2, q.result);
+			else if (q.op == "/")  emitBinaryOp(OP_DIV, q.arg1, q.arg2, q.result);
+			else if (q.op == "<")  emitBinaryOp(OP_LT, q.arg1, q.arg2, q.result);
+			else if (q.op == "<=") emitBinaryOp(OP_LE, q.arg1, q.arg2, q.result);
+			else if (q.op == ">")  emitBinaryOp(OP_GT, q.arg1, q.arg2, q.result);
+			else if (q.op == ">=") emitBinaryOp(OP_GE, q.arg1, q.arg2, q.result);
+			else if (q.op == "?=") emitBinaryOp(OP_EQ, q.arg1, q.arg2, q.result);
+			else if (q.op == "@=") emitBinaryOp(OP_NE, q.arg1, q.arg2, q.result);
+			else if (q.op == "and") emitBinaryOp(OP_AND, q.arg1, q.arg2, q.result);
+			else if (q.op == "or")  emitBinaryOp(OP_OR, q.arg1, q.arg2, q.result);
+			else if (q.op == "uminus") {
+				loadToAcc(q.arg1);
+				emit0(OP_NEG);
+				storeFromAcc(q.result);
+			}
+			else if (q.op == "not") {
+				loadToAcc(q.arg1);
+				emit0(OP_NOT);
+				storeFromAcc(q.result);
+			}
+			else if (q.op == "=") {
+				loadToAcc(q.arg1);
+				storeFromAcc(q.result);
+			}
+			else if (q.op == "BRZ") {
+				loadToAcc(q.arg2);
+				int patchPos = emit1(OP_JZ, -1);
+				pendingJumps.push_back({ patchPos, q.arg1 });
+			}
+			else if (q.op == "JMP") {
+				int patchPos = emit1(OP_JMP, -1);
+				pendingJumps.push_back({ patchPos, q.arg1 });
+			}
+			else if (q.op == "xin") {
+				emit0(OP_IN);
+				storeFromAcc(q.arg1);
+			}
+			else if (q.op == "xout") {
+				SymbolRecord& r = symTable.getRecord(q.arg1);
+				if (r.cls == SymbolClass::STRING_CONST) {
+					for (int k = 0; k < r.val; ++k) {
+						emit1(OP_LDA, r.addr + k);
+						emit0(OP_OUTC);
+					}
+					emit1(OP_LDA, newlineAddr);
+					emit0(OP_OUTC);
+				}
+				else {
+					loadToAcc(q.arg1);
+					emit0(OP_OUT);
+					emit1(OP_LDA, newlineAddr);
+					emit0(OP_OUTC);
+				}
+			}
+			else if (q.op == "init") {
+				loadToAcc(q.arg1);
+				emit1(OP_SEMINIT, symTable.getRecord(q.result).addr);
+			}
+			else if (q.op == "wait") {
+				emit1(OP_WAIT, symTable.getRecord(q.arg1).addr);
+			}
+			else if (q.op == "signal") {
+				emit1(OP_SIGNAL, symTable.getRecord(q.arg1).addr);
+			}
+		}
+
+		// Краят след последната тетрада сочи точно към HALT
+		quadToAddr[quads.size()] = entry + (int32_t)codeWords.size();
+		emit0(OP_HALT);
+
+		// Backpatching на всички скокове/преходи (if, while, for) с точните адреси в image[]
+		for (const auto& p : pendingJumps) {
+			int patchPos = p.first;
+			int targetQuad = p.second;
+			codeWords[patchPos] = quadToAddr[targetQuad];
+		}
+
+		// Изчисляване на image size
+		imageSize = entry + (int32_t)codeWords.size();
+	}
+
+	void writeVmxFile(const string& vmxFilename) const {
+		ofstream out(vmxFilename, ios::binary);
+		if (!out.is_open()) {
+			throw runtime_error("Не може да се създаде изходен файл: " + vmxFilename);
+		}
+
+		// Заглавие (думи 0–5 по т. 7.2)
+		const int32_t magic = (int32_t)('V') | ((int32_t)('M') << 8) | ((int32_t)('X') << 16) | ((int32_t)('1') << 24);
+		const int32_t version = 1;
+		const int32_t flags = 0;
+		const int32_t externCount = (int32_t)externs.size();
+
+		writeWord(out, magic);
+		writeWord(out, version);
+		writeWord(out, flags);
+		writeWord(out, imageSize);
+		writeWord(out, entry);
+		writeWord(out, externCount);
+
+		// Образец image[]: първо данните, после кодът
+		for (int32_t w : dataWords) writeWord(out, w);
+		for (int32_t w : codeWords) writeWord(out, w);
+
+		// Таблица с външни имена externs[]
+		for (const auto& ext : externs) {
+			writeWord(out, ext.cls);
+			writeWord(out, (int32_t)ext.name.size());
+			for (unsigned char ch : ext.name) {
+				writeWord(out, (int32_t)ch);
+			}
+		}
+
+		out.close();
+	}
+
+	void printSummary(const string& vmxFilename) const {
+		cout << "\n=== Генериран .vmx модул ===" << endl;
+		cout << "Файл:		" << vmxFilename << endl;
+		cout << "entry_point:	" << entry << " думи" << endl;
+		cout << "image_size:	" << imageSize << " думи" << endl;
+		cout << "code_size:	" << codeWords.size() << " думи" << endl;
+		cout << "externals:	" << externs.size() << endl;
+		cout << "----------------------------" << endl;
 	}
 };
 
@@ -922,24 +1248,38 @@ int main() {
 			break;
 		}
 
-		// Инстанцираме таблицата ТУК, за да е празна за всеки нов файл
+		// Инстанцираме таблицата тук, за да е празна за всеки нов файл
 		SymbolTable symTable;
 
 		try {
-			// Създаване на Lexer и Parser вътре в try блока
 			Lexer lexer(filename, symTable);
 			Parser parser(lexer, symTable);
 
-			cout << "Стартиране на синтактичен анализ..." << endl;
+			cout << "Компилиране на програмата..." << endl;
 			parser.parseProgram();
 
 			if (parser.hadError()) {
-				cout << "\nГРЕШКА: Синтактичният анализ приключи с грешки. Междинен код няма да се генерира." << endl;
+				cout << "\nГРЕШКА: Компилацията приключи с грешки. VMX модул няма да се генерира!" << endl;
 			}
 			else {
-				cout << "\nУСПЕХ: Синтактичният анализ приключи без грешки!" << endl;
-				symTable.printUnusedWarnings(); // Проверка за неизползвани променливи
-				symTable.printTable();
+				cout << "\nУСПЕХ: Компилацията приключи без грешки!" << endl;
+
+				// Генериране на байткод и запис на .vmx
+				string vmxFilename = filename;
+				size_t dotPos = vmxFilename.find_last_of('.');
+				size_t slashPos = vmxFilename.find_last_of("/\\");
+				if (dotPos != string::npos && (slashPos == string::npos || dotPos > slashPos)) {
+					vmxFilename = vmxFilename.substr(0, dotPos) + ".vmx";
+				}
+				else {
+					vmxFilename += ".vmx";
+				}
+
+				CodeGenerator codegen(symTable, parser.getQuads());
+				codegen.generate();
+				codegen.writeVmxFile(vmxFilename);
+				codegen.printSummary(vmxFilename);
+				//symTable.printTable();
 			}
 
 		}
