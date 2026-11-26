@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstdint>
+#include <iomanip>
 
 using namespace std;
 
@@ -104,14 +105,69 @@ public:
 		}
 	}
 
-	// Помощна функция за принтиране на таблицата
-	void printTable() {
-		cout << "\n=== Символна таблица ===\n";
-		for (int i = 0; i < records.size(); i++) {
-			cout << "Позиция: " << i << " | Символ: " << records[i].symbol
-				<< " | Стойност: " << records[i].val << endl;
+	static string classToString(SymbolClass cls) {
+		switch (cls) {
+		case SymbolClass::PRIVATE_CLASS: return "PRIVATE";
+		case SymbolClass::SHARED:        return "SHARED";
+		case SymbolClass::SEM:           return "SEM";
+		case SymbolClass::CONST_CLASS:   return "CONST";
+		case SymbolClass::STRING_CONST:  return "STRING";
+		case SymbolClass::TEMP:          return "TEMP";
+		default:                         return "UNDEF";
 		}
-		cout << "------------------------\n";
+	}
+
+	// Помощна функция за принтиране на символната таблица
+	void printTable() {
+		const size_t MIN_SYM_LEN = 12;
+		const size_t MAX_SYM_LEN = 36;
+
+		// Изчисляваме точната ширина на колоната „Символ“ спрямо най-дългия запис
+		vector<string> displaySymbols;
+		displaySymbols.reserve(records.size());
+		size_t maxLen = MIN_SYM_LEN;
+
+		for (const auto& rec : records) {
+			string disp = formatSymbol(rec.symbol, MAX_SYM_LEN);
+			if (disp.size() > maxLen) {
+				maxLen = disp.size();
+			}
+			displaySymbols.push_back(disp);
+		}
+
+		const int symColWidth = (int)(maxLen + 3); // Гарантира поне 3 интервала преди „Клас“
+		const int totalWidth = 6 + symColWidth + 10 + 10 + 8;
+
+		cout << "\n=== Символна таблица ===" << endl;
+		cout << left
+			<< setw(6) << "Поз."
+			<< setw(symColWidth) << "Символ"
+			<< setw(10) << "Клас"
+			<< setw(10) << "Стойност"
+			<< setw(8) << "Адрес" << endl;
+		cout << string(totalWidth, '-') << endl;
+
+		for (size_t i = 0; i < records.size(); ++i) {
+			const auto& rec = records[i];
+			string addrStr;
+			if (rec.cls == SymbolClass::SHARED || rec.cls == SymbolClass::SEM) {
+				addrStr = "ext[" + to_string(rec.addr) + "]";
+			}
+			else if (rec.addr >= 0) {
+				addrStr = to_string(rec.addr);
+			}
+			else {
+				addrStr = "-";
+			}
+
+			cout << left
+				<< setw(6) << i
+				<< setw(symColWidth) << displaySymbols[i]
+				<< setw(10) << classToString(rec.cls)
+				<< setw(10) << rec.val
+				<< setw(8) << addrStr << endl;
+		}
+		cout << string(totalWidth, '-') << endl;
 	}
 
 	// Функция за извеждане на предупреждения (W01)
@@ -127,6 +183,72 @@ public:
 	// Метод за достъп до вектора със записи
 	vector<SymbolRecord>& getRecords() {
 		return records;
+	}
+
+	// Преобразува UTF-8 кирилица към Windows-1251 само за коректно отпечатване в конзолата
+	static string utf8ToWin1251(const string& s) {
+		string out;
+		out.reserve(s.size());
+
+		for (size_t i = 0; i < s.size(); ++i) {
+			unsigned char c1 = (unsigned char)s[i];
+
+			if (c1 == 0xD0 && i + 1 < s.size()) {
+				unsigned char c2 = (unsigned char)s[i + 1];
+				if (c2 >= 0x90 && c2 <= 0xBF) {      // А–Я, а–п
+					out.push_back((char)(c2 + 0x30));
+					++i;
+					continue;
+				}
+				if (c2 == 0x81) {                    // Ё
+					out.push_back((char)0xA8);
+					++i;
+					continue;
+				}
+			}
+			else if (c1 == 0xD1 && i + 1 < s.size()) {
+				unsigned char c2 = (unsigned char)s[i + 1];
+				if (c2 >= 0x80 && c2 <= 0x8F) {      // р–я
+					out.push_back((char)(c2 + 0x70));
+					++i;
+					continue;
+				}
+				if (c2 == 0x91) {                    // ё
+					out.push_back((char)0xB8);
+					++i;
+					continue;
+				}
+			}
+			else if (c1 == 0xE2 && i + 2 < s.size() &&
+				(unsigned char)s[i + 1] == 0x84 &&
+				(unsigned char)s[i + 2] == 0x96) { // №
+				out.push_back((char)0xB9);
+				i += 2;
+				continue;
+			}
+
+			out.push_back((char)c1);
+		}
+		return out;
+	}
+
+	// Форматира символа за таблицата: кирилица + екраниране + съкращаване при много дълги низове
+	static string formatSymbol(const string& raw, size_t maxLen) {
+		string s = utf8ToWin1251(raw);
+		string clean;
+		clean.reserve(s.size());
+
+		for (char ch : s) {
+			if (ch == '\n')      clean += "\\n";
+			else if (ch == '\r') clean += "\\r";
+			else if (ch == '\t') clean += "\\t";
+			else                 clean.push_back(ch);
+		}
+
+		if (clean.size() > maxLen) {
+			return clean.substr(0, maxLen - 3) + "...";
+		}
+		return clean;
 	}
 };
 
@@ -425,7 +547,8 @@ private:
 	// ==================================
 
 	void semanticError(const Token& t, const string& msg) {
-		throw runtime_error("Семантична грешка (Ред " + to_string(t.line) + ", Колона " + to_string(t.col) + "): " + msg);
+		cerr << "Семантична грешка (Ред " << t.line << ", Колона " << t.col << "): " << msg << endl;
+		hasError = true;
 	}
 
 	// Деклариране на нов символ (проверява за M02)
@@ -518,23 +641,22 @@ public:
 						a1 = (quads[i].arg1 != -1) ? to_string(quads[i].arg1) : "?";
 					}
 					else {
-						a1 = (quads[i].arg1 != -1) ? symTable.getRecord(quads[i].arg1).symbol : "-";
+						a1 = (quads[i].arg1 != -1) ? SymbolTable::utf8ToWin1251(symTable.getRecord(quads[i].arg1).symbol) : "-";
 					}
 
-					string a2 = (quads[i].arg2 != -1) ? symTable.getRecord(quads[i].arg2).symbol : "-";
-					string res = (quads[i].result != -1) ? symTable.getRecord(quads[i].result).symbol : "-";
+					string a2 = (quads[i].arg2 != -1) ? SymbolTable::utf8ToWin1251(symTable.getRecord(quads[i].arg2).symbol) : "-";
+					string res = (quads[i].result != -1) ? SymbolTable::utf8ToWin1251(symTable.getRecord(quads[i].result).symbol) : "-";
 
 					cout << i << ": (" << quads[i].op << ", " << a1 << ", " << a2 << ", " << res << ")" << endl;
 				}*/
 			}
-			// Отпечатване на предупрежденията за неизползвани променливи
-			symTable.printUnusedWarnings();
-
 		}
 		catch (const runtime_error& e) {
 			cerr << e.what() << endl;
 			hasError = true;
 		}
+		// Отпечатване на предупрежденията за неизползвани променливи
+		symTable.printUnusedWarnings();
 	}
 
 private:
@@ -1144,14 +1266,10 @@ public:
 						emit1(OP_LDA, r.addr + k);
 						emit0(OP_OUTC);
 					}
-					emit1(OP_LDA, newlineAddr);
-					emit0(OP_OUTC);
 				}
 				else {
 					loadToAcc(q.arg1);
 					emit0(OP_OUT);
-					emit1(OP_LDA, newlineAddr);
-					emit0(OP_OUTC);
 				}
 			}
 			else if (q.op == "init") {
@@ -1216,6 +1334,7 @@ public:
 		out.close();
 	}
 
+	// Информация за генерирания .vmx модул
 	void printSummary(const string& vmxFilename) const {
 		cout << "\n=== Генериран .vmx модул ===" << endl;
 		cout << "Файл:		" << vmxFilename << endl;
@@ -1224,6 +1343,26 @@ public:
 		cout << "code_size:	" << codeWords.size() << " думи" << endl;
 		cout << "externals:	" << externs.size() << endl;
 		cout << "----------------------------" << endl;
+	}
+
+	// Отпечатване на таблицата на външните имена (общи променливи и семафори)
+	void printExterns() const {
+		cout << "\n=== Таблица на външните имена ===" << endl;
+		if (externs.empty()) {
+			cout << "(няма външни имена)" << endl;
+			return;
+		}
+		cout << left << setw(8) << "Индекс" << setw(12) << "Клас" << setw(10) << "Дължина" << "Име" << endl;
+		cout << string(42, '-') << endl;
+		for (size_t i = 0; i < externs.size(); ++i) {
+			string clsName = (externs[i].cls == 1) ? "1 (SHARED)" : "2 (SEM)";
+			cout << left
+				<< setw(8) << i
+				<< setw(12) << clsName
+				<< setw(10) << externs[i].name.size()
+				<< externs[i].name << endl;
+		}
+		cout << string(42, '-') << endl;
 	}
 };
 
@@ -1279,6 +1418,7 @@ int main() {
 				codegen.generate();
 				codegen.writeVmxFile(vmxFilename);
 				codegen.printSummary(vmxFilename);
+				//codegen.printExterns();
 				//symTable.printTable();
 			}
 

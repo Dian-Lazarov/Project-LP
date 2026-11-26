@@ -6,5 +6,6 @@ core {
     c = 2;
     
     result = a + b * c - (a + b) / -c;
+    xout(#Резултат от израза: #);
     xout(result);
 };

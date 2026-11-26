@@ -1,4 +1,4 @@
-﻿core {
+core {
   int alpha, beta, gamma;
   
   alpha = 10;
@@ -8,6 +8,7 @@
   xin (alpha);
   xout (#Result is: #);
   xout (beta);
+  xout (#\n#);
 
   if (alpha) {
     beta = beta - 1;
@@ -22,5 +23,6 @@
 
   for (alpha = 0; alpha<=15; alpha = alpha + 1) {
     xout (alpha);
+    xout (#\n#);
   }
 };
