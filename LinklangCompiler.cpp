@@ -1341,6 +1341,7 @@ public:
 		cout << "entry_point:	" << entry << " думи" << endl;
 		cout << "image_size:	" << imageSize << " думи" << endl;
 		cout << "code_size:	" << codeWords.size() << " думи" << endl;
+		cout << "data_size:	" << dataWords.size() << " думи" << endl;
 		cout << "externals:	" << externs.size() << endl;
 		cout << "----------------------------" << endl;
 	}
